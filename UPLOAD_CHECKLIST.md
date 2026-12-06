@@ -1,6 +1,6 @@
 # GitHub Upload Checklist
 
-Use this checklist for the authorized v0.11.0 publication to `kapioka/global-market-monitor`.
+Use this checklist for the authorized v0.12.0 publication to `kapioka/global-market-monitor`.
 
 ## Before Permission
 
@@ -13,7 +13,7 @@ Use this checklist for the authorized v0.11.0 publication to `kapioka/global-mar
 ## Included
 
 - Application source, public configuration, tests, and dependency inputs
-- `README.md`, `CHANGELOG.md`, `RELEASE_NOTES_v0.11.0.md`
+- `README.md`, `CHANGELOG.md`, `RELEASE_NOTES_v0.12.0.md`
 - `LICENSE`, security review, package description, and publish checklist
 - GitHub Actions and public validation/release scripts
 
@@ -44,12 +44,12 @@ python scripts\create_release_package.py --dry-run
 The final tag-specific package check is performed only after publication permission:
 
 ```powershell
-git tag v0.11.0
-.\scripts\security_audit.ps1 -Python "python" -ExpectedTag "v0.11.0" -Strict
+git tag v0.12.0
+.\scripts\security_audit.ps1 -Python "python" -ExpectedTag "v0.12.0" -Strict
 python scripts\create_release_package.py
-python scripts\verify_release_package.py --latest-dir release --expected-tag v0.11.0 --expected-commit <commit>
+python scripts\verify_release_package.py --latest-dir release --expected-tag v0.12.0 --expected-commit <commit>
 ```
 
 ## Authorization Gate
 
-Do not commit, tag, push, or create a GitHub Release solely because this checklist passes. Confirm the exact diff and wait for the user's explicit publication permission. After permission, publish only the reviewed v0.11.0 scope.
+Do not commit, tag, push, or create a GitHub Release solely because this checklist passes. Confirm the exact diff and wait for the user's explicit publication permission. After permission, publish only the reviewed v0.12.0 scope.

@@ -1,15 +1,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from project.history_dashboard import write_dashboard
 from project.report_generator import write_reports
 from project.risk_domain_state import write_risk_domain_state
-
 
 OpenDashboardFn = Callable[[str | Path], bool]
 
@@ -51,8 +51,24 @@ def persist_report(
     if not policy.persist_reports:
         logger.info("Skipped report persistence due to policy=%s.", policy.policy_name)
         return report
+    display_report = report
+    if (
+        policy.persist_risk_state
+        and persist_history
+        and paths.get("cache_dir")
+        and report.get("data_source") not in {"sample", "unavailable"}
+    ):
+        from datetime import date
+
+        from project.daily_fund_diagnostic import load_and_record
+        from project.muse_weekly_comparison import load_weekly
+
+        private_data = Path(paths["cache_dir"]).parent / ".runtime" / "fund_daily"
+        run_date = date.fromisoformat(report["generated_at"][:10])
+        daily = load_and_record(private_data, run_date)
+        display_report = {**report, "daily_fund_diagnostic": daily, "muse_weekly_comparison": load_weekly(private_data, run_date)}
     markdown_path, html_path, history_markdown_path, history_html_path, history_json_path = write_reports(
-        report,
+        display_report,
         reports_dir=paths["reports_dir"],
         sample_output_dir=paths["sample_output_dir"],
     )
@@ -144,8 +160,7 @@ def select_history_entry_to_keep(
     if history_slot is not None:
         target_hour, target_minute = history_slot
         canonical_entries = [
-            item for item in day_entries
-            if generated_at_matches_slot(str(item[1].get("generated_at", "")), target_hour, target_minute)
+            item for item in day_entries if generated_at_matches_slot(str(item[1].get("generated_at", "")), target_hour, target_minute)
         ]
         if canonical_entries:
             return max(canonical_entries, key=lambda item: str(item[1].get("generated_at", item[0].stem)))
