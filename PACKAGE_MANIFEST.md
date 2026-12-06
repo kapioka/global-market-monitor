@@ -1,11 +1,11 @@
 # Package Manifest
 
-This document describes the source-only public package for Global Market Monitor v0.11.0.
+This document describes the source-only public package for Global Market Monitor v0.12.0.
 
 ## Intended GitHub Target
 
 - Repository: `kapioka/global-market-monitor`
-- Version: `v0.11.0`
+- Version: `v0.12.0`
 - Audience and license: unchanged; private, personal, non-commercial execution only
 
 ## Included Source
@@ -20,11 +20,11 @@ This document describes the source-only public package for Global Market Monitor
 
 The archive generator records the exact included paths, commit, tags, and file count in the generated `PACKAGE_MANIFEST.json`.
 
-## v0.11.0 Release Files
+## v0.12.0 Release Files
 
 - `README.md`
 - `CHANGELOG.md`
-- `RELEASE_NOTES_v0.11.0.md`
+- `RELEASE_NOTES_v0.12.0.md`
 - `SECURITY_REVIEW.md`
 - `UPLOAD_CHECKLIST.md`
 - `design-qa.md`
@@ -44,6 +44,6 @@ The archive generator records the exact included paths, commit, tags, and file c
 
 ## Safety Boundaries
 
-v0.11.0 does not change `final_action`, `reliability_policy`, active or proposed threshold JSON, buy-window / buy-candidate policy, or the Risk Engine V2 shadow-only status.
+v0.12.0 does not change `final_action`, `reliability_policy`, active or proposed threshold JSON, buy-window / buy-candidate policy, or the Risk Engine V2 shadow-only status.
 
 The source archive must be generated from tracked files and accepted by `scripts/verify_release_package.py` before publication.

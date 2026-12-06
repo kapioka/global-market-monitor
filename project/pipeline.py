@@ -26,6 +26,7 @@ from project.japan_macro_adapters import build_optional_japan_macro_context
 from project.japan_resident_integrated_context import build_japan_resident_integrated_risk_context
 from project.japan_risk_monitor import build_japan_risk_monitor
 from project.multi_asset_candidates import build_multi_asset_candidates
+from project.muse_report_diagnostics import build_series_evidence
 from project.oil_context import attach_oil_context_to_rows, build_oil_context
 from project.preprocess import compute_returns, preprocess_prices
 from project.recovery_candidates import build_recovery_candidates
@@ -453,6 +454,14 @@ def build_report(
     }
     report["buy_decision_card"] = build_buy_decision_card(report)
     report["decision_boundary_experiment"] = build_decision_boundary_experiment(report)
+    report["series_evidence"] = build_series_evidence(
+        (
+            fetch.prices.sort_index().loc[: as_of_date.isoformat()]
+            if as_of_date is not None and not fetch.prices.empty
+            else fetch.prices.sort_index()
+        ),
+        fetch.acquisition_log,
+    )
     return report
 
 

@@ -5,3 +5,8 @@ yfinance>=0.2.54
 scipy>=1.13
 schedule>=1.2
 pytest>=8.0
+
+# Security floors for HTTP / HTML parsing transitive dependencies.
+certifi>=2026.10.18
+urllib3>=2.8.0,<3
+soupsieve>=4.0,<5

@@ -3774,6 +3774,35 @@ def _render_supplement_dashboard_html_legacy(report: dict[str, Any], history_ent
 </html>"""
 
 
+def _compact_weekly_html(report: dict[str, Any]) -> str:
+    card = report.get("buy_decision_card") or {}
+    spot = report.get("spot_signal") or {}
+    action = _jp_action(str(card.get("final_action") or (spot.get("action_decision") or {}).get("action") or spot.get("action") or "-"))
+    risk = report.get("risk_lines") or {}
+    regime = report.get("regime") or {}
+    regime_label = _jp_regime(str(regime.get("regime_label") or "-"))
+    reason_items = _beginner_reason_items(report, card)
+    next_items = [
+        str(row.get("condition") or row.get("target_state"))
+        for row in (card.get("unlock_conditions") or [])
+        if row.get("condition") or row.get("target_state")
+    ]
+    basis = (report.get("data_provenance") or {}).get("latest_observation_date") or "補足の系列ごとに確認"
+    es = html.escape
+    market = es(str(risk.get("stage_label") or "市場警戒は要確認"))
+    return f"""
+    <section aria-label="週次の要点" style="margin:16px 0">
+      <div class="main-reason-grid">
+        <article class="first-read-card"><h2>市場の状態</h2><strong>{es(regime_label)} / {market}</strong>
+          <p>正式判定：{es(action)}</p><small>基準日：{es(str(basis))}</small></article>
+        <article class="first-read-card"><h2>判断の根拠</h2><ul>{_short_list_html(reason_items, "根拠は補足画面で確認", limit=2)}</ul></article>
+        <article class="first-read-card"><h2>次に確認する条件</h2><ul>{_short_list_html(next_items, "確認条件は補足画面で確認", limit=2)}</ul></article>
+      </div>
+      <p><a href="supplement_dashboard.html">補足：詳しい診断</a>　<a href="supplement_dashboard.html#data-acquisition">出典と基準日</a>　<a href="dashboard.html">履歴</a></p>
+    </section>
+    """
+
+
 def render_html(report: dict[str, Any], history_entries: list[dict[str, Any]] | None = None) -> str:
     regime_label = _jp_regime(report["regime"]["regime_label"])
     cycle_label = _jp_cycle(report["cycle"]["phase_label"])
@@ -3821,7 +3850,14 @@ def render_html(report: dict[str, Any], history_entries: list[dict[str, Any]] | 
     sector_overview_svg = _render_sector_rotation_svg(report.get("sector_rotation", {}), sector_context)
     history_payload = _build_history_embed_payload(history_entries or [])
     history_payload_json = json.dumps(history_payload, ensure_ascii=False).replace("</", "<\\/")
+    from project.muse_report_diagnostics import daily_html
+
     approved_report_dashboard_html = _approved_report_dashboard_html(report)
+    compact_mode = "series_evidence" in report
+    compact_intro = _compact_weekly_html(report) if compact_mode else ""
+    daily_summary = daily_html(report.get("daily_fund_diagnostic") or {}) if compact_mode else ""
+    details_start = "<details><summary>従来の本体表示を開く</summary>" if compact_mode else ""
+    details_end = "</details>" if compact_mode else ""
     supplement_overview_rail_html = _supplement_overview_rail_html(report, history_payload.get("meta", {}))
     supplemental_signal_strip_html = _supplemental_signal_strip_html(report)
     risk_context_ux_hub_html = _risk_context_ux_hub_html(report)
@@ -4676,6 +4712,9 @@ def render_html(report: dict[str, Any], history_entries: list[dict[str, Any]] | 
       <div class=\"monitor-note\"><span class=\"monitor-note-segment\">本レポートは市場のモニタリングを目的としており、</span><span class=\"monitor-note-segment\">投資助言・推奨を行うものではありません。</span></div>
     </div>
 
+    {compact_intro}
+    {daily_summary}
+    {details_start}
     <div class=\"report-workspace\">
       <div class=\"report-primary-column\">
         {approved_report_dashboard_html}
@@ -5146,6 +5185,8 @@ def render_html(report: dict[str, Any], history_entries: list[dict[str, Any]] | 
     multi_asset_html = _multi_asset_candidate_html(report)
     if multi_asset_html:
         html_output = html_output.replace("\n  </div>\n</body>", f"\n{multi_asset_html}\n  </div>\n</body>", 1)
+    if details_end:
+        html_output = html_output.replace("\n  </div>\n</body>", f"\n{details_end}\n  </div>\n</body>", 1)
     return html_output
 
 
@@ -5627,6 +5668,13 @@ def _alert_severity_label(value: str) -> str:
 
 
 def render_supplement_dashboard_html(report: dict[str, Any], history_entries: list[dict[str, Any]] | None = None) -> str:
+    from project.muse_report_diagnostics import series_evidence_html, weekly_html
+
+    series_metadata = (
+        (series_evidence_html(report["series_evidence"]) + weekly_html(report.get("muse_weekly_comparison") or {}))
+        if "series_evidence" in report
+        else ""
+    )
     """Render the supplemental report as a dense five-screen design board."""
     sector_payload = report.get("sector_rotation", {})
     sector_context = _build_sector_rotation_context(sector_payload)
@@ -6587,7 +6635,7 @@ def render_supplement_dashboard_html(report: dict[str, Any], history_entries: li
       </div>
       <div class="supplement-evidence-column supplement-evidence-secondary">
         <section class="evidence-card asset-candidate-evidence-section" id="asset-candidate-evidence"><h2>6. 資産クラス / 候補証拠 詳細</h2><div class="table-wrap">{table(['資産クラス','ティッカー','12週','年率ボラ','最大DD'], asset_rows)}</div><div class="table-wrap" style="margin-top:8px;">{table(['銘柄','判定','理由'], candidate_rows)}</div></section>
-        <section class="evidence-card data-acquisition-section" id="data-acquisition"><h2>7. データ取得状況</h2><div class="table-wrap">{table(['要求系列','状態','実使用系列','説明'], availability_rows)}</div></section>
+        <section class="evidence-card data-acquisition-section" id="data-acquisition"><h2>7. データ取得状況</h2><div class="table-wrap">{table(['要求系列','状態','実使用系列','説明'], availability_rows)}</div>{series_metadata}</section>
         <section class="evidence-card threshold-audit-section" id="threshold-audit"><h2>8. しきい値の使用状況と認証</h2><div class="metrics" style="grid-template-columns:repeat(3,minmax(0,1fr));">{metric('レビュー状態', f"{esc(_jp_threshold_status(threshold_review.get('status', '-')))} / 推奨={esc(_display_bool(threshold_review.get('review_recommended', False)))}", 'warn' if threshold_review.get('review_recommended') else '')}{metric('メンテナンス', f"{esc(_localize_display_text(threshold_maintenance.get('status', '-')))} / {number(threshold_maintenance.get('elapsed_seconds'))}秒")}{metric('提案生成', esc(_display_bool(threshold_maintenance.get('proposal_generated_this_run', False))))}</div><div class="drift-list"><div><span>安定</span><b>{esc(drift_summary.get('stable_count', 0))}</b></div><div><span>監視</span><b style="color:var(--orange)">{esc(drift_summary.get('watch_count', 0))}</b></div><div><span>要確認</span><b style="color:var(--red)">{esc(drift_summary.get('review_count', 0))}</b></div><div><span>未取得</span><b>{esc(drift_summary.get('unavailable_count', 0))}</b></div></div>{_threshold_usage_html(report)}{_threshold_rule_certification_html(report)}</section>
         <section class="evidence-card runtime-diagnostics-section" id="runtime-diagnostics"><h2>9. 実行環境 / 接続診断</h2><div class="table-wrap">{table(['項目','内容'], [[esc(k), esc(v)] for k, v in diagnostic_rows], False)}</div><div style="margin-top:8px;">{alert_cards}</div><ul class="compact-list" style="margin-top:8px;">{warning_items}</ul></section>
         <section class="evidence-card history-browser-section" id="history-browser"><h2>10. 履歴ブラウザ</h2><div class="metrics" style="grid-template-columns:repeat(3,minmax(0,1fr));">{metric('主基準 daily_latest', f"{esc(history_meta.get('daily_latest_count', 0))}件")}{metric('参考 all_history', f"{esc(history_meta.get('history_count', 0))}件")}{metric('最新スコア', esc(latest_history.get('score', '-')))}</div><div class="history-mini-chart">履歴確認用の参考表示</div></section>
