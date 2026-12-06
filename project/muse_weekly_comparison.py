@@ -97,7 +97,8 @@ def score_snapshot(payload: dict[str, Any], cutoff: date) -> dict[str, Any]:
         strict_trend = _weighted([(rank["ema_gap_pct"][key], 1), (rank["ema_4w_pct"][key], 1)])
         phase = directed = None
         if row.get("hilbert_verified") is True and (_finite(row, "confirmed_weeks", 104) is not None):
-            phase = PHASES.get(row.get("phase"))
+            phase_name = row.get("phase")
+            phase = PHASES.get(phase_name) if isinstance(phase_name, str) else None
             amp, angle = _finite(row, "amplitude_percentile", 0, 100), _finite(row, "angle_deg")
             if amp is not None and angle is not None:
                 directed = 50 - amp * math.sin(math.radians(angle)) / 2
