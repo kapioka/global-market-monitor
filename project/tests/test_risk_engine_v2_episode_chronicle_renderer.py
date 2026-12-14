@@ -57,3 +57,19 @@ def test_renderer_escapes_metadata_outside_embedded_json() -> None:
     assert "生成 ${String(DATA.generated_at || '-')}" in html
     assert "${bad()}`</script><script>bad()" not in html
     assert "\\u003c/script\\u003e" in html
+
+
+
+def test_renderer_shows_vertical_mobile_chronology_and_observation_dates() -> None:
+    html = render_episode_chronicle_html(_build())
+    mobile_style = html.split("@media (max-width:767px) {", 1)[1].split(
+        "@media (prefers-reduced-motion:reduce)", 1
+    )[0]
+    assert ".narrative { grid-auto-flow:row;" in mobile_style
+    assert "grid-auto-columns:75vw" not in mobile_style
+    assert "value == null ? NaN : Number(value)" in html
+    assert "if(!values.length) return;" in html
+    assert "観測日 —" in html
+    assert "表示日" in html
+    assert "出典（内部識別子）" in html
+    assert "再構成した過去の価格" in html
