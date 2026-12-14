@@ -176,7 +176,12 @@ _TEMPLATE = r"""<!doctype html>
       .chart-shell { min-height:290px; overflow-x:auto; }
       #episode-chart { min-width:700px; min-height:290px; }
       .series-readout { grid-template-columns:1fr 1fr; }
-      .narrative { grid-auto-columns:75vw; }
+      .narrative { grid-auto-flow:row; grid-template-columns:minmax(0,1fr); grid-auto-columns:auto; overflow:visible; padding:8px 0 0 7px; }
+      .narrative-item { min-height:0; border-top:0; border-left:1px solid var(--line-dark); padding:12px 8px 12px 18px; overflow-wrap:anywhere; }
+      .narrative-item::before { top:16px; left:-6px; }
+      .narrative-item time { font-size:12px; }
+      .narrative-item strong { font-size:15px; margin:3px 0 4px; }
+      .narrative-item p { font-size:13px; }
       .inspector { border-left:0; border-top:1px solid var(--line); padding:18px 14px 28px; }
     }
     @media (prefers-reduced-motion:reduce) {
@@ -259,6 +264,15 @@ _TEMPLATE = r"""<!doctype html>
     }
     function percent(value) { return typeof value === 'number' ? `${(value * 100).toFixed(1)}%` : '—'; }
     function formatDate(value) { if (!value) return '—'; const [y,m,d] = String(value).slice(0,10).split('-'); return `${y}/${m}/${d}`; }
+    function benchmarkBasis(source) {
+      return source === 'reconstructed_replay_outcome_prices' ? '再構成した過去の価格' : '出典は下の詳細を参照';
+    }
+    function chartValue(value) { return value == null ? NaN : Number(value); }
+    function observedPoint(series, day) {
+      const rows=series.points||[];
+      return rows.find(entry=>entry.date===day) ||
+        rows.filter(entry=>entry.date<=day&&entry.raw_value!=null&&entry.observation_date).at(-1);
+    }
     const seriesColors=['#082742','#287f8e','#4d6fa9','#7b639f','#8b6d4f'];
     function comparisonSeries(item) {
       const supplied=Array.isArray(item.comparison_series)?item.comparison_series.slice(0,5):[];
@@ -311,7 +325,7 @@ _TEMPLATE = r"""<!doctype html>
       const inner=document.getElementById('workspace-inner'); inner.style.animation='none'; requestAnimationFrame(()=>{inner.style.animation='';});
       document.getElementById('episode-title').textContent=item.title;
       const badges=document.getElementById('episode-badges'); badges.replaceChildren(badge(item.maturity.label,item.maturity.status),badge(item.split.excluded?`${item.split.name}・境界除外`:item.split.name),badge(item.classification.label,item.classification.status));
-      document.getElementById('benchmark').textContent=`${item.benchmark.id}（${item.benchmark.source}）`;
+      document.getElementById('benchmark').textContent=`${item.benchmark.id}（${benchmarkBasis(item.benchmark.source)}）`;
       document.getElementById('date-range').textContent=`${formatDate(item.dates.display_start)} ～ ${formatDate(item.dates.display_end)}`;
       document.getElementById('chart-description').textContent=`${item.title}。${item.chart_points.length}観測点、${item.markers.length}証拠マーカー。`;
       renderSeriesControls(item); renderChart(item); renderNarrative(item); renderInspector(item);
@@ -331,23 +345,32 @@ _TEMPLATE = r"""<!doctype html>
       [...svg.children].filter(child=>!['title','desc'].includes(child.tagName.toLowerCase())).forEach(child=>child.remove());
       const points=item.chart_points||[]; const allSeries=comparisonSeries(item); const visible=allSeries.filter(series=>series.is_benchmark||state.visibleSeries.has(series.series_id)); if (!points.length||!visible.length) return;
       const W=920,H=400,left=50,right=20,top=30,bottom=44,innerW=W-left-right,innerH=H-top-bottom;
-      const values=visible.flatMap(series=>(series.points||[]).map(point=>Number(point.indexed_value)).filter(Number.isFinite)); const min=Math.min(...values),max=Math.max(...values); const pad=Math.max((max-min)*.12,2);
+      const values=visible.flatMap(series=>(series.points||[]).map(point=>chartValue(point.indexed_value)).filter(Number.isFinite)); if(!values.length) return; const min=Math.min(...values),max=Math.max(...values); const pad=Math.max((max-min)*.12,2);
       const yMin=min-pad,yMax=max+pad; const x=i=>left+(points.length===1?innerW/2:i*innerW/(points.length-1)); const y=value=>top+(yMax-value)*innerH/(yMax-yMin);
       for(let i=0;i<5;i++){ const yy=top+i*innerH/4; svg.append(svgNode('line',{x1:left,y1:yy,x2:W-right,y2:yy,class:'svg-grid'})); const label=svgNode('text',{x:left-8,y:yy+4,'text-anchor':'end',class:'svg-axis-label'}); label.textContent=(yMax-i*(yMax-yMin)/4).toFixed(0); svg.append(label); }
       const tickIndexes=[0,Math.floor((points.length-1)/4),Math.floor((points.length-1)/2),Math.floor((points.length-1)*3/4),points.length-1];
       [...new Set(tickIndexes)].forEach(index=>{ const label=svgNode('text',{x:x(index),y:H-12,'text-anchor':'middle',class:'svg-axis-label'}); label.textContent=formatDate(points[index].date); svg.append(label); });
       let runStart=0; for(let i=1;i<=points.length;i++){ const previous=points[runStart].confirmed_stage; if(i===points.length || points[i].confirmed_stage!==previous){ if(['warning','danger','extreme'].includes(previous)){ const rect=svgNode('rect',{x:x(runStart),y:top,width:Math.max(2,x(Math.max(runStart,i-1))-x(runStart)),height:innerH,fill:previous==='warning'?'#f4e7d3':'#f8ded8',opacity:.55}); svg.append(rect); } runStart=i; } }
-      const benchmark=allSeries[0]; const benchmarkValues=new Map((benchmark.points||[]).map(point=>[point.date,Number(point.indexed_value)]));
+      const benchmark=allSeries[0]; const benchmarkValues=new Map((benchmark.points||[]).map(point=>[point.date,chartValue(point.indexed_value)]));
       const benchmarkPath=points.map((point,index)=>({index,value:benchmarkValues.get(point.date)})).filter(point=>Number.isFinite(point.value));
       if(benchmarkPath.length){ const area=benchmarkPath.map((point,i)=>`${i?'L':'M'}${x(point.index)},${y(point.value)}`).join(' ')+` L${x(benchmarkPath.at(-1).index)},${y(100)} L${x(benchmarkPath[0].index)},${y(100)} Z`; svg.append(svgNode('path',{d:area,fill:'#dbe5ec',opacity:.36})); }
-      visible.forEach(series=>{ const seriesIndex=allSeries.indexOf(series); const byDate=new Map((series.points||[]).map(point=>[point.date,Number(point.indexed_value)])); let path='',drawing=false; points.forEach((point,index)=>{const value=byDate.get(point.date);if(Number.isFinite(value)){path+=`${drawing?' L':'M'}${x(index)},${y(value)}`;drawing=true;}else{drawing=false;}}); if(path) svg.append(svgNode('path',{d:path,class:`svg-series${series.is_benchmark?' benchmark':''}`,style:`--series-color:${seriesColors[seriesIndex]};${series.is_benchmark?'':'stroke-dasharray:7 4'}`})); });
+      visible.forEach(series=>{ const seriesIndex=allSeries.indexOf(series); const byDate=new Map((series.points||[]).map(point=>[point.date,chartValue(point.indexed_value)])); let path='',drawing=false; points.forEach((point,index)=>{const value=byDate.get(point.date);if(Number.isFinite(value)){path+=`${drawing?' L':'M'}${x(index)},${y(value)}`;drawing=true;}else{drawing=false;}}); if(path) svg.append(svgNode('path',{d:path,class:`svg-series${series.is_benchmark?' benchmark':''}`,style:`--series-color:${seriesColors[seriesIndex]};${series.is_benchmark?'':'stroke-dasharray:7 4'}`})); });
       const indexByDate=new Map(points.map((point,index)=>[point.date,index]));
       (item.markers||[]).forEach((marker,markerIndex)=>{ const index=indexByDate.get(marker.date),benchmarkValue=benchmarkValues.get(marker.date); if(index===undefined||!Number.isFinite(benchmarkValue))return; const xx=x(index),yy=y(benchmarkValue); const kindClass=marker.kind.includes('warning')?'warning':marker.kind.includes('danger')?'danger':marker.kind==='recovery'?'recovery':'outcome'; const group=svgNode('g',{class:`svg-marker ${kindClass}${marker.marker_id===state.markerId?' selected':''}`,tabindex:'0',role:'button','aria-label':`${marker.label} ${formatDate(marker.date)}`}); group.dataset.markerId=marker.marker_id; group.append(svgNode('line',{x1:xx,y1:top,x2:xx,y2:H-bottom})); group.append(svgNode('circle',{cx:xx,cy:yy,r:5})); const text=svgNode('text',{x:xx+(markerIndex%2?5:-5),y:Math.max(18,top-7+(markerIndex%2)*15),'text-anchor':markerIndex%2?'start':'end'}); text.textContent=marker.label; group.append(text); group.addEventListener('click',()=>selectMarker(marker.marker_id)); group.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();selectMarker(marker.marker_id);}}); svg.append(group); });
       renderSeriesReadout(item,visible,allSeries);
     }
     function renderSeriesReadout(item,visible,allSeries) {
       const readout=document.getElementById('series-readout'); readout.replaceChildren(); const day=state.focusDate||item.dates?.anchor;
-      visible.forEach(series=>{ const index=allSeries.indexOf(series); const point=(series.points||[]).find(entry=>entry.date===day)||(series.points||[]).filter(entry=>entry.date<=day&&entry.raw_value!==null).at(-1); const card=node('div','readout-card'); card.style.setProperty('--series-color',seriesColors[index]); const raw=point&&Number.isFinite(Number(point.raw_value))?`${Number(point.raw_value).toLocaleString('ja-JP',{maximumFractionDigits:3})} ${series.raw_unit||''}`:'データなし'; const indexed=point&&Number.isFinite(Number(point.indexed_value))?`指数 ${Number(point.indexed_value).toFixed(1)}`:'指数 —'; card.append(node('strong','',series.label),node('span','',`${formatDate(point?.observation_date||day)} / ${raw} / ${indexed}`)); readout.append(card); });
+      visible.forEach(series=>{
+        const index=allSeries.indexOf(series); const point=observedPoint(series,day);
+        const card=node('div','readout-card'); card.style.setProperty('--series-color',seriesColors[index]);
+        const hasObservation=point?.observation_date&&point.raw_value!=null&&Number.isFinite(Number(point.raw_value));
+        const raw=hasObservation?`${Number(point.raw_value).toLocaleString('ja-JP',{maximumFractionDigits:3})} ${series.raw_unit||''}`:'データなし';
+        const indexed=hasObservation&&point.indexed_value!=null&&Number.isFinite(chartValue(point.indexed_value))?`指数 ${chartValue(point.indexed_value).toFixed(1)}`:'指数 —';
+        const date=hasObservation?`観測日 ${formatDate(point.observation_date)}`:'観測日 —';
+        const difference=hasObservation&&point.observation_date!==day?`（表示日 ${formatDate(day)}）`:'';
+        card.append(node('strong','',series.label),node('span','',`${date}${difference} / ${raw} / ${indexed}`)); readout.append(card);
+      });
     }
     function renderNarrative(item) {
       const container=document.getElementById('narrative'); container.replaceChildren();
@@ -359,7 +382,7 @@ _TEMPLATE = r"""<!doctype html>
       const metrics=document.getElementById('metrics'); metrics.replaceChildren(metric('◫','警戒の先行','確認警戒から重大下落まで',item.evaluation.lead_time_days===null?'—':`${item.evaluation.lead_time_days}日`),metric('⌁','最大下落','記録されたピークから',percent(item.evaluation.maximum_drawdown),'danger'),metric('✓','公式系列','参照系列のカバー状態',item.evaluation.official_series_coverage==='complete'?'良好':'制約あり',item.evaluation.official_series_coverage==='complete'?'good':''),metric('◉','データ品質','欠損・遅延・改定の影響',item.evaluation.data_quality==='good'?'良好':'制約あり',item.evaluation.data_quality==='good'?'good':''));
       document.getElementById('evaluation-comment').textContent=item.evaluation.comment;
       const evidence=document.getElementById('evidence-list'); evidence.replaceChildren(); const evidenceRows=[item.classification.label,item.maturity.label,`${item.provenance.weekly_record_count}件の週次証拠`,item.split.excluded?`境界除外: ${item.split.exclusion_reason||'理由未記録'}`:`${item.split.name} split`,...comparisonSeries(item).filter(series=>!series.is_benchmark).map(series=>`${series.label}: ${series.domain_label} / ${series.source_status} / 当時の寄与証拠`)] ; evidenceRows.forEach(text=>evidence.append(node('li','',text)));
-      const selection=item.context_series_selection||{}; const provenance=document.getElementById('provenance'); provenance.replaceChildren(); const rows=[['Benchmark',item.benchmark.id],['Source',item.benchmark.source],['Series selected',selection.selection_date||'—'],['Series count',String(selection.selected_context_count||0)],['Snapshot SHA',item.provenance.market_snapshot_sha256||'—'],['Policy',item.policy.version||'—'],['Records',String(item.provenance.weekly_record_count)],['Coverage',item.provenance.coverage_statuses.join(', ')||'—'],['Event ID',item.event_id]]; rows.forEach(([key,value])=>{provenance.append(node('strong','',key),node('span','',value));});
+      const selection=item.context_series_selection||{}; const provenance=document.getElementById('provenance'); provenance.replaceChildren(); const rows=[['基準系列',item.benchmark.id],['出典（内部識別子）',item.benchmark.source],['系列の選定日',selection.selection_date||'—'],['選定系列数',String(selection.selected_context_count||0)],['データ照合用SHA',item.provenance.market_snapshot_sha256||'—'],['評価ルール',item.policy.version||'—'],['週次記録数',String(item.provenance.weekly_record_count)],['取得範囲',item.provenance.coverage_statuses.join(', ')||'—'],['局面ID',item.event_id]]; rows.forEach(([key,value])=>{provenance.append(node('strong','',key),node('span','',value));});
     }
     [search,typeFilter,maturityFilter].forEach(control=>control.addEventListener('input',renderList));
     recentTabs.addEventListener('wheel',event=>{
