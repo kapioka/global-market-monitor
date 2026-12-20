@@ -4,6 +4,7 @@ import argparse
 import copy
 import os
 import sys
+import tempfile
 import webbrowser
 from datetime import date, datetime
 from pathlib import Path
@@ -69,6 +70,7 @@ def run_monitor(
     cache_write_allowed: bool = True,
     persistence_policy: PersistencePolicy | None = None,
     refresh_episode_chronicle_artifacts: bool = True,
+    isolate_auxiliary_sources: bool = False,
 ) -> dict[str, Any]:
     config = load_config(config_path)
     paths = config["paths"]
@@ -116,6 +118,7 @@ def run_monitor(
             resample_weekly=resample_weekly,
             maintenance_summary=maintenance.get("maintenance"),
             episode_chronicle_summary=episode_chronicle_summary,
+            **({"isolated_auxiliary_dir": Path(paths["cache_dir"])} if isolate_auxiliary_sources else {}),
         )
     logger.info("Stage 3/3: writing reports and dashboard.")
     return persist_report(
@@ -277,7 +280,7 @@ def run_actual_smoke(config_path: str | Path, open_dashboard: bool = False) -> d
         logger.info("Actual-data smoke found no acquired snapshot in cache; attempting the normal remote fetch path.")
     try:
         return run_monitor(
-            config_path=_write_actual_smoke_config(smoke_config),
+            config_path=_write_isolated_config(smoke_config),
             sample_only=False,
             open_dashboard=open_dashboard,
             fetch_result=cached_fetch,
@@ -285,6 +288,7 @@ def run_actual_smoke(config_path: str | Path, open_dashboard: bool = False) -> d
             cache_write_allowed=False,
             persistence_policy=ACTUAL_SMOKE_PERSISTENCE_POLICY,
             refresh_episode_chronicle_artifacts=False,
+            isolate_auxiliary_sources=True,
         )
     except Exception as exc:
         logger.error("Actual-data smoke failed while using cached acquired data or attempting remote fetch: %s", exc)
@@ -301,6 +305,33 @@ def _actual_smoke_config(config: dict[str, Any]) -> dict[str, Any]:
         "cache_dir": str(root / "cache"),
     }
     return smoke_config
+
+
+def run_sample_preview(config: dict[str, Any]) -> dict[str, Any]:
+    preview_config = copy.deepcopy(config)
+    preview_parent = (Path.cwd() / ".tmp" / "sample_preview").resolve()
+    preview_parent.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="run-", dir=preview_parent))
+    preview_config["paths"] = {
+        key: str(root / name)
+        for key, name in (
+            ("logs_dir", "logs"),
+            ("reports_dir", "reports"),
+            ("sample_output_dir", "sample_output"),
+            ("cache_dir", "cache"),
+        )
+    }
+    print(f"Sample preview output: {root / 'reports' / 'report.html'}")
+    return run_monitor(
+        config_path=_write_isolated_config(preview_config),
+        sample_only=True,
+        open_dashboard=True,
+        resample_weekly=True,
+        cache_write_allowed=False,
+        persistence_policy=ACTUAL_SMOKE_PERSISTENCE_POLICY,
+        refresh_episode_chronicle_artifacts=False,
+        isolate_auxiliary_sources=True,
+    )
 
 
 def _episode_chronicle_summary_for_run(
@@ -341,12 +372,14 @@ def _episode_chronicle_summary_for_run(
     )
 
 
-def _write_actual_smoke_config(config: dict[str, Any]) -> Path:
+def _write_isolated_config(config: dict[str, Any]) -> Path:
     import yaml
 
     config_path = Path(config["paths"]["reports_dir"]).parent / "config.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(yaml.safe_dump(config, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    isolated_config = copy.deepcopy(config)
+    isolated_config.setdefault("risk_line_recalibration", {})["write_proposed_thresholds"] = False
+    config_path.write_text(yaml.safe_dump(isolated_config, allow_unicode=True, sort_keys=False), encoding="utf-8")
     return config_path
 
 
@@ -377,7 +410,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --japan-macro-dry-run, attempt each official macro source once and report safe structured status.",
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--once", action="store_true", help="Run once, even if scheduling is enabled in config.")
+    mode.add_argument(
         "--schedule",
         action="store_true",
         help="Run once and keep the daily scheduler active using config scheduler settings.",
@@ -401,7 +436,13 @@ def main() -> None:
         run_actual_smoke(config_path=args.config, open_dashboard=True)
         return
 
-    if args.schedule or scheduler_config.get("enabled", False):
+    if args.sample_only:
+        if args.schedule:
+            raise SystemExit("--sample-only cannot be combined with --schedule.")
+        run_sample_preview(config)
+        return
+
+    if not args.once and (args.schedule or scheduler_config.get("enabled", False)):
         run_scheduler(
             job=lambda: run_monitor(config_path=args.config, sample_only=args.sample_only),
             hour=scheduler_config["hour"],
