@@ -13,7 +13,7 @@ from project.main import run_actual_smoke
 def test_actual_smoke_uses_temporary_config_and_disables_writes(tmp_path, monkeypatch) -> None:
     production_reports = tmp_path / "production_reports"
     production_cache = tmp_path / "production_cache"
-    config = {
+    config: dict[str, Any] = {
         "app": {"log_level": "INFO"},
         "risk_line_recalibration": {"write_proposed_thresholds": True},
         "paths": {
