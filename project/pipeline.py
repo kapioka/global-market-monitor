@@ -112,6 +112,7 @@ def build_report(
     history_alignment: dict[str, Any] | None = None,
     japan_macro_context: dict[str, Any] | None = None,
     episode_chronicle_summary: dict[str, Any] | None = None,
+    isolated_auxiliary_dir: Path | None = None,
 ) -> dict[str, Any]:
     generated_at = generated_at_for_date(config, as_of_date)
     prices = fetch.prices
@@ -204,7 +205,12 @@ def build_report(
         int(config["data"].get("zscore_window_weeks", 52)),
         settings=config.get("japan_risk", {}),
     )
-    japan_macro_context = japan_macro_context if japan_macro_context is not None else build_optional_japan_macro_context()
+    if japan_macro_context is None:
+        japan_macro_context = (
+            build_optional_japan_macro_context(manual_dir=isolated_auxiliary_dir / "manual_sources")
+            if isolated_auxiliary_dir is not None
+            else build_optional_japan_macro_context()
+        )
     usable_credit_monitor = _filter_live_monitor_rows(credit_monitor, availability_map)
     usable_inflation_monitor = _filter_live_monitor_rows(inflation_monitor, availability_map)
     usable_risk_monitor = _filter_live_monitor_rows(risk_monitor, availability_map)
@@ -226,13 +232,20 @@ def build_report(
     cycle = analyze_cycle(prices[cycle_ticker])
     risk_lines = evaluate_risk_lines(regime, cycle, usable_credit_monitor, usable_inflation_monitor, usable_risk_monitor)
     risk_line_confidence_audit = build_risk_line_confidence_audit(active_threshold_payload, risk_lines)
-    hindenburg_omen_config = config.get("hindenburg_omen", {})
-    hindenburg_omen_context = build_hindenburg_omen_context(
-        auto_csv_url=hindenburg_omen_config.get("auto_csv_url"),
-        auto_fetch=bool(hindenburg_omen_config.get("auto_fetch", True)),
-        experimental_builtin_auto_fetch=bool(hindenburg_omen_config.get("builtin_auto_fetch_experimental", True)),
-        provider_priority=list(hindenburg_omen_config.get("provider_priority", [])) or None,
-    )
+    if isolated_auxiliary_dir is not None:
+        hindenburg_omen_context = build_hindenburg_omen_context(
+            manual_csv_path=isolated_auxiliary_dir / "manual_sources" / "hindenburg_breadth.csv",
+            db_path=":memory:",
+            auto_fetch=False,
+        )
+    else:
+        hindenburg_omen_config = config.get("hindenburg_omen", {})
+        hindenburg_omen_context = build_hindenburg_omen_context(
+            auto_csv_url=hindenburg_omen_config.get("auto_csv_url"),
+            auto_fetch=bool(hindenburg_omen_config.get("auto_fetch", True)),
+            experimental_builtin_auto_fetch=bool(hindenburg_omen_config.get("builtin_auto_fetch_experimental", True)),
+            provider_priority=list(hindenburg_omen_config.get("provider_priority", [])) or None,
+        )
     score = score_market(
         regime,
         cycle,
