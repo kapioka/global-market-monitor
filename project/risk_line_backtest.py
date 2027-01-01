@@ -102,8 +102,12 @@ def _scan_feature_thresholds(
     target = joined[target_name].astype(bool)
     lead = joined[lead_name]
     valid_quantiles = [q for q in quantiles if 0.0 < q < 1.0]
-    for quantile in valid_quantiles:
-        threshold = float(feature.quantile(quantile))
+    batch_thresholds = None
+    if feature.dtype == np.dtype("float64") and np.isfinite(feature.to_numpy(copy=False)).all() and valid_quantiles:
+        # Same pandas linear quantiles, evaluated in one call for this training window.
+        batch_thresholds = feature.quantile(valid_quantiles).tolist()
+    for i, quantile in enumerate(valid_quantiles):
+        threshold = float(batch_thresholds[i] if batch_thresholds is not None else feature.quantile(quantile))
         if adverse_direction == "higher":
             if quantile < 0.5:
                 continue

@@ -5,7 +5,7 @@ import itertools
 import numpy as np
 import pandas as pd
 
-from project.risk_line_backtest import _classification_metrics
+from project.risk_line_backtest import _classification_metrics, _scan_feature_thresholds
 
 
 def _reference(predicted: pd.Series, target: pd.Series, lead: pd.Series) -> dict | None:
@@ -46,3 +46,39 @@ def test_vector_metrics_exact() -> None:
             expected = _reference(pred, target, lead)
             actual = _classification_metrics(pred, target, lead)
             assert str(actual) == str(expected)
+
+
+def test_batch_quantiles_preserve_scalar_scan() -> None:
+    rng = np.random.default_rng(20270102)
+    quantiles = (0.9, 0.1, 0.5, 0.5, 0.85, 0.15, 0.0, 1.0, 0.3)
+    for values in (
+        rng.normal(size=160),
+        np.zeros(40),
+        np.repeat([1.0, 2.0, 3.0], 20),
+        rng.normal(size=40).astype(np.float32),
+        np.array([0.0, 1.0, 2.0], dtype=float),
+        np.array([0.0, np.nan, 3.0, 5.0]),
+        np.array([0.0, np.inf, -np.inf, 5.0]),
+        np.array([1.0e15, 1.0e15 + 1.0, 1.0e15 + 2.0]),
+        np.array([], dtype=float),
+    ):
+        frame = pd.DataFrame({"feature": values, "target": np.arange(len(values)) % 2 == 0, "lead": np.arange(len(values), dtype=float)})
+        for direction in ("higher", "lower"):
+            expected = []
+            for q in quantiles:
+                if not 0 < q < 1:
+                    continue
+                threshold = float(frame["feature"].quantile(q))
+                if direction == "higher":
+                    if q < 0.5:
+                        continue
+                    predicted = frame["feature"] >= threshold
+                else:
+                    if q > 0.5:
+                        continue
+                    predicted = frame["feature"] <= threshold
+                metrics = _reference(predicted, frame["target"], frame["lead"])
+                if metrics is not None:
+                    expected.append({"feature": "feature", "threshold": round(threshold, 6), "quantile": q, **metrics})
+            result = _scan_feature_thresholds(frame, "feature", "target", "lead", direction, quantiles)
+            assert str(result) == str(expected)
