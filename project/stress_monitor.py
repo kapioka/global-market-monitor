@@ -7,6 +7,7 @@ from typing import Any
 
 import pandas as pd
 
+from project.rolling_features import rolling_percentile, rolling_zscore
 from project.risk_feature_contract import build_point_in_time_feature_contract
 from project.risk_line_threshold_store import DEFAULT_ACTIVE_DEFINITIONS, load_threshold_definitions
 from project.threshold_metadata import rule_metadata, threshold_family
@@ -413,11 +414,11 @@ def _negative_unit_scale(series: pd.Series) -> pd.Series:
 
 
 def _rolling_zscore_series(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window, min_periods=window).apply(_zscore_last_window, raw=False)
+    return rolling_zscore(series, window, _zscore_last_window)
 
 
 def _rolling_percentile_series(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window, min_periods=window).apply(_percentile_last_window, raw=False)
+    return rolling_percentile(series, window)
 
 
 def _drawdown_series(series: pd.Series, lookback: int) -> pd.Series:

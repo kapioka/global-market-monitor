@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import argparse
 import json
+from bisect import bisect_left, bisect_right
 from collections import Counter
+from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from project.action_validation import (
     HORIZONS_DAYS,
     _forward_return,
-    _max_drawdown_between,
     _normalize_prices,
-    _price_at_or_after,
+    _PriceIndex,
 )
 from project.config_loader import load_config
 from project.oil_context import attach_oil_context_to_rows, build_oil_context
@@ -28,6 +30,11 @@ def build_risk_engine_v2_replay(
     cases: list[dict[str, Any]] = []
     state: dict[str, Any] = {"schema_version": "2.0", "domains": {}, "global": {}}
     settings = config.get("risk_engine_v2", {}) if isinstance(config, dict) else {}
+
+    @lru_cache(maxsize=1)
+    def price_index() -> _PriceIndex:
+        return _PriceIndex(_normalize_prices(price_points or []))
+
     for entry in sorted(history_entries, key=lambda item: str(item.get("generated_at", ""))):
         risk_monitor = list(entry.get("risk_monitor") or [])
         if not risk_monitor:
@@ -48,7 +55,7 @@ def build_risk_engine_v2_replay(
             generated_at=str(entry.get("generated_at", "")) or None,
         )
         case = _case(entry, oil_context, domains)
-        case["outcome"] = _outcome_for_case(case, price_points or [])
+        case["outcome"] = _outcome_for_case(case, price_points or [], price_index)
         cases.append(case)
     summary = _summary(cases)
     outcome_summary = _outcome_summary(cases)
@@ -257,7 +264,9 @@ def _decision(summary: dict[str, Any], outcome_summary: dict[str, Any] | None = 
     }
 
 
-def _outcome_for_case(case: dict[str, Any], price_points: list[dict[str, Any]]) -> dict[str, Any]:
+def _outcome_for_case(
+    case: dict[str, Any], price_points: list[dict[str, Any]], get_price_index: Callable[[], _PriceIndex] | None = None
+) -> dict[str, Any]:
     if not price_points:
         return {"status": "missing_price_points", "forward_returns": {}, "max_drawdowns": {}}
     try:
@@ -266,17 +275,18 @@ def _outcome_for_case(case: dict[str, Any], price_points: list[dict[str, Any]]) 
         generated_at = datetime.fromisoformat(str(case.get("generated_at")))
     except (TypeError, ValueError):
         return {"status": "invalid_case_date", "forward_returns": {}, "max_drawdowns": {}}
-    prices = _normalize_prices(price_points)
-    current_price = _price_at_or_after(prices, generated_at)
+    index = get_price_index() if get_price_index is not None else _PriceIndex(_normalize_prices(price_points))
+    prices = index.prices
+    current_price = index.at_or_after(generated_at)
     if current_price is None:
         return {"status": "unaligned_price", "forward_returns": {}, "max_drawdowns": {}}
     forward_returns: dict[str, float | None] = {}
     max_drawdowns: dict[str, float | None] = {}
     drawdown_paths: dict[str, list[dict[str, Any]]] = {}
     for label, days in HORIZONS_DAYS.items():
-        future_price = _price_at_or_after(prices, generated_at, offset_days=days)
+        future_price = index.at_or_after(generated_at, offset_days=days)
         forward_returns[label] = _forward_return(current_price["price"], future_price["price"]) if future_price else None
-        max_drawdowns[label] = _max_drawdown_between(prices, current_price["date"], future_price["date"]) if future_price else None
+        max_drawdowns[label] = index.max_drawdown(current_price["date"], future_price["date"]) if future_price else None
         drawdown_paths[label] = (
             _drawdown_path_between(prices, current_price["date"], future_price["date"], current_price["price"]) if future_price else []
         )
@@ -293,10 +303,12 @@ def _outcome_for_case(case: dict[str, Any], price_points: list[dict[str, Any]]) 
 
 def _drawdown_path_between(prices: list[dict[str, Any]], start: Any, end: Any, anchor_price: float) -> list[dict[str, Any]]:
     path: list[dict[str, Any]] = []
-    for point in prices:
+    # Use datetime comparisons, not the local-time timestamp semantics of
+    # return lookup. The normalized list is sorted by datetime.
+    left = bisect_left(prices, start, key=lambda point: point["date"])
+    right = bisect_right(prices, end, key=lambda point: point["date"])
+    for point in prices[left:right]:
         point_date = point["date"]
-        if point_date < start or point_date > end:
-            continue
         price = float(point["price"])
         path.append(
             {

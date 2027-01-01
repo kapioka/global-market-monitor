@@ -212,3 +212,25 @@ risk_engine_v2:
     assert result["affects_final_action"] is False
     assert (reports_dir / "risk_engine_v2_replay.json").exists()
     assert (reports_dir / "risk_engine_v2_replay.md").exists()
+
+
+def test_replay_normalizes_prices_only_once_and_preserves_path(monkeypatch):
+    from project import risk_engine_v2_replay as replay
+
+    original = replay._normalize_prices
+    calls = 0
+
+    def counted(points):
+        nonlocal calls
+        calls += 1
+        return original(points)
+
+    monkeypatch.setattr(replay, "_normalize_prices", counted)
+    points = _prices() + [{"date": "2026-01-29", "price": 105.0}]
+    history = [_history("2026-01-01T07:30:00"), _history("2026-01-08T07:30:00")]
+    payload = replay.build_risk_engine_v2_replay(history, _config(), price_points=points)
+    assert calls == 1
+    outcome = payload["cases"][0]["outcome"]
+    assert outcome["forward_returns"]["4w"] == 0.04
+    assert [p["price"] for p in outcome["drawdown_paths"]["4w"]] == [100.0, 104.0, 105.0]
+    assert payload["decision"]["promotion_allowed"] is False
