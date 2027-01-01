@@ -39,9 +39,10 @@ def build_risk_line_threshold_drift_report(config: dict[str, Any], sample_only: 
     )
     by_ticker = {row["ticker"]: row for row in monitor_rows}
     drift_rows = []
+    feature_cache: dict[str, dict[str, Any]] = {}
     for ticker, indicator in indicators.items():
         for stage, rule in (indicator.get("thresholds") or {}).items():
-            series_report = _drift_for_rule(prices, ticker, rule, config)
+            series_report = _drift_for_rule(prices, ticker, rule, config, feature_cache)
             latest = by_ticker.get(ticker)
             drift_rows.append(
                 {
@@ -102,19 +103,24 @@ def render_risk_line_threshold_drift_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _drift_for_rule(prices, ticker: str, rule: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+def _drift_for_rule(prices, ticker: str, rule: dict[str, Any], config: dict[str, Any], feature_cache: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     from project.stress_monitor import _build_feature_values as build_feature_values
 
-    if ticker == "HYG/LQD":
-        series = (prices["HYG"].astype(float) / prices["LQD"].astype(float)).dropna()
-    else:
-        series = prices[ticker].astype(float)
-    features = build_feature_values(
-        series.dropna(),
-        ticker,
-        config["data"].get("monitor_windows_weeks", {"short": 1, "medium": 4, "long": 12}),
-        int(config["data"].get("zscore_window_weeks", 52)),
-    )
+    if feature_cache is None:
+        feature_cache = {}
+    if ticker not in feature_cache:
+        if ticker == "HYG/LQD":
+            series = (prices["HYG"].astype(float) / prices["LQD"].astype(float)).dropna()
+        else:
+            series = prices[ticker].astype(float)
+        features = build_feature_values(
+            series.dropna(),
+            ticker,
+            config["data"].get("monitor_windows_weeks", {"short": 1, "medium": 4, "long": 12}),
+            int(config["data"].get("zscore_window_weeks", 52)),
+        )
+        feature_cache[ticker] = features
+    features = feature_cache[ticker]
     feature_series = features.get("_series", {}).get(rule.get("feature"))
     if feature_series is None or feature_series.dropna().empty:
         return {"recent_hit_rate_26w": None, "history_hit_rate": None, "drift_gap": None, "drift_status": "unavailable"}

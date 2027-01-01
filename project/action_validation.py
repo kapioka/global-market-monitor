@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime, time, timedelta
@@ -34,20 +35,22 @@ def build_action_validation(
             "cases": [],
         }
 
+    price_index = _PriceIndex(prices)
+    benchmark_index = _PriceIndex(benchmark_prices)
     cases: list[dict[str, Any]] = []
     for entry in entries:
-        current_price = _price_at_or_after(prices, entry["date"])
+        current_price = price_index.at_or_after(entry["date"])
         if current_price is None:
             continue
         forward_returns = {}
         max_drawdowns = {}
         benchmark_returns = {}
         excess_returns = {}
-        current_benchmark_price = _price_at_or_after(benchmark_prices, entry["date"])
+        current_benchmark_price = benchmark_index.at_or_after(entry["date"])
         for label, days in HORIZONS_DAYS.items():
-            future_price = _price_at_or_after(prices, entry["date"], offset_days=days)
+            future_price = price_index.at_or_after(entry["date"], offset_days=days)
             forward_return = _forward_return(current_price["price"], future_price["price"]) if future_price else None
-            future_benchmark_price = _price_at_or_after(benchmark_prices, entry["date"], offset_days=days)
+            future_benchmark_price = benchmark_index.at_or_after(entry["date"], offset_days=days)
             benchmark_return = (
                 _forward_return(current_benchmark_price["price"], future_benchmark_price["price"])
                 if current_benchmark_price and future_benchmark_price
@@ -58,7 +61,7 @@ def build_action_validation(
             excess_returns[label] = (
                 round(forward_return - benchmark_return, 6) if forward_return is not None and benchmark_return is not None else None
             )
-            max_drawdowns[label] = _max_drawdown_between(prices, current_price["date"], future_price["date"]) if future_price else None
+            max_drawdowns[label] = price_index.max_drawdown(current_price["date"], future_price["date"]) if future_price else None
         cases.append(
             {
                 "date": entry["date"].date().isoformat(),
@@ -131,6 +134,41 @@ def _normalize_prices(price_points: Iterable[dict[str, Any]]) -> list[dict[str, 
     return sorted(normalized, key=lambda item: item["date"])
 
 
+class _PriceIndex:
+    """Cache timestamp conversion and restrict scans to a requested date range.
+
+    Stable sorting/duplicate order and local timestamp semantics are inherited
+    from _normalize_prices. Non-monotonic timestamps (e.g. a local DST gap)
+    deliberately use the original linear implementation.
+    """
+
+    def __init__(self, prices: list[dict[str, Any]]) -> None:
+        self.prices = prices
+        try:
+            self.timestamps = [point["date"].timestamp() for point in prices]
+        except (OverflowError, OSError, ValueError):
+            # Some platforms cannot convert extreme dates to timestamps.
+            # Do not fail earlier than the original operation would.
+            self.timestamps = []
+            self.monotonic = False
+        else:
+            self.monotonic = all(a <= b for a, b in zip(self.timestamps, self.timestamps[1:], strict=False))
+
+    def at_or_after(self, date_value: datetime, offset_days: int = 0) -> dict[str, Any] | None:
+        if not self.monotonic:
+            return _price_at_or_after(self.prices, date_value, offset_days)
+        target = (datetime.combine(date_value.date(), time.min) + timedelta(days=offset_days)).timestamp()
+        index = bisect_left(self.timestamps, target)
+        return self.prices[index] if index < len(self.prices) else None
+
+    def max_drawdown(self, start_date: datetime, end_date: datetime) -> float | None:
+        if not self.monotonic:
+            return _max_drawdown_between(self.prices, start_date, end_date)
+        left = bisect_left(self.timestamps, start_date.timestamp())
+        right = bisect_right(self.timestamps, end_date.timestamp())
+        return _drawdown([point["price"] for point in self.prices[left:right]])
+
+
 def _price_at_or_after(prices: list[dict[str, Any]], date_value: datetime, offset_days: int = 0) -> dict[str, Any] | None:
     target_date = datetime.combine(date_value.date(), time.min) + timedelta(days=offset_days)
     target = target_date.timestamp()
@@ -148,6 +186,10 @@ def _forward_return(current: float, future: float) -> float | None:
 
 def _max_drawdown_between(prices: list[dict[str, Any]], start_date: datetime, end_date: datetime) -> float | None:
     window = [point["price"] for point in prices if start_date.timestamp() <= point["date"].timestamp() <= end_date.timestamp()]
+    return _drawdown(window)
+
+
+def _drawdown(window: list[float]) -> float | None:
     if not window:
         return None
     peak = window[0]
@@ -207,14 +249,14 @@ def _build_diagnostics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     for index, case in enumerate(cases):
         if case["action"] != "watch":
             pass
-        elif (following := cases[index + 1 :]) and following[0]["action"] in {"buy_candidate", "buy_window"}:
+        elif index + 1 < len(cases) and cases[index + 1]["action"] in {"buy_candidate", "buy_window"}:
             watch_promotions += 1
         if case["action"] != "buy_candidate":
             continue
-        following = cases[index + 1 :]
-        if following and following[0]["action"] == "buy_window":
+        following = cases[index + 1] if index + 1 < len(cases) else None
+        if following and following["action"] == "buy_window":
             candidate_promotions += 1
-        if following and following[0]["action"] == "wait":
+        if following and following["action"] == "wait":
             candidate_fallbacks += 1
 
     return {

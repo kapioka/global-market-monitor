@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from project.risk_line_feature_library import MODEL_SPECS, build_risk_line_feature_frames
@@ -264,19 +265,40 @@ def _average_metric(rows: list[dict[str, Any]], key: str) -> float | None:
 
 
 def _classification_metrics(predicted: pd.Series, target: pd.Series, lead: pd.Series) -> dict[str, Any] | None:
-    tp = int((predicted & target).sum())
-    fp = int((predicted & ~target).sum())
-    fn = int((~predicted & target).sum())
-    tn = int((~predicted & ~target).sum())
+    # The scan repeatedly evaluates aligned, plain boolean arrays. Avoid
+    # constructing four indexed pandas objects for every quantile. Keep the
+    # original alignment/missing-value implementation for other inputs.
+    if (
+        predicted.dtype == np.dtype(bool)
+        and target.dtype == np.dtype(bool)
+        and predicted.index.equals(target.index)
+        and predicted.index.equals(lead.index)
+    ):
+        predicted_values = predicted.to_numpy(copy=False)
+        target_values = target.to_numpy(copy=False)
+        true_positive = predicted_values & target_values
+        tp = int(np.count_nonzero(true_positive))
+        predicted_count = int(np.count_nonzero(predicted_values))
+        target_count = int(np.count_nonzero(target_values))
+        fp = predicted_count - tp
+        fn = target_count - tp
+        tn = len(predicted_values) - tp - fp - fn
+        # Retain pandas mean (including NaN and rounding behavior).
+        average_lead_weeks = float(lead[true_positive].mean()) if tp else None
+    else:
+        tp = int((predicted & target).sum())
+        fp = int((predicted & ~target).sum())
+        fn = int((~predicted & target).sum())
+        tn = int((~predicted & ~target).sum())
+        predicted_count = int(predicted.sum())
+        average_lead_weeks = float(lead[predicted & target].mean()) if tp else None
     if tp + fp + fn + tn == 0:
         return None
     precision = tp / (tp + fp) if tp + fp else 0.0
     recall = tp / (tp + fn) if tp + fn else 0.0
     f1 = 0.0 if precision + recall == 0 else 2.0 * precision * recall / (precision + recall)
     false_positive_rate = fp / (fp + tn) if fp + tn else 0.0
-    predicted_count = int(predicted.sum())
     coverage = predicted_count / len(predicted) if len(predicted) else 0.0
-    average_lead_weeks = float(lead[predicted & target].mean()) if tp else None
     return {
         "precision": round(precision, 4),
         "recall": round(recall, 4),

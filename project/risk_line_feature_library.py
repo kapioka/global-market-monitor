@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from project.indicators import ratio_series
+from project.rolling_features import rolling_percentile, rolling_zscore
 
 
 @dataclass(frozen=True)
@@ -71,16 +72,16 @@ def _build_feature_frame(
     for window in (1, 2, 4, 8):
         returns = _current_compatible_pct_change(clean, periods=window)
         frame[f"roc_{window}w"] = returns
-        frame[f"roc_z_{window}w"] = returns.rolling(zscore_window).apply(_zscore_last, raw=False)
+        frame[f"roc_z_{window}w"] = rolling_zscore(returns, zscore_window, _zscore_last)
 
-    frame["level_zscore"] = clean.rolling(zscore_window).apply(_zscore_last, raw=False)
-    frame["level_percentile"] = clean.rolling(percentile_window).apply(_percentile_last, raw=False)
+    frame["level_zscore"] = rolling_zscore(clean, zscore_window, _zscore_last)
+    frame["level_percentile"] = rolling_percentile(clean, percentile_window)
     frame["adverse_persistence_4"] = _adverse_persistence(clean, spec.adverse_direction, lookback=4)
     frame["adverse_persistence_8"] = _adverse_persistence(clean, spec.adverse_direction, lookback=8)
 
     if spec.family == "price_shock":
         frame["drawdown_13w"] = _rolling_drawdown(clean, lookback=13)
-        frame["drawdown_zscore"] = frame["drawdown_13w"].rolling(zscore_window).apply(_zscore_last, raw=False)
+        frame["drawdown_zscore"] = rolling_zscore(frame["drawdown_13w"], zscore_window, _zscore_last)
         frame["drawdown_and_roc_4w"] = _combine_low_side(frame["drawdown_zscore"], frame["roc_z_4w"])
         frame["level_and_roc_8w"] = _combine_low_side(frame["level_zscore"], frame["roc_z_8w"])
     elif spec.family == "credit_spread":
